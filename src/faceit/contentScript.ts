@@ -8,7 +8,11 @@ console.log("Loaded FACEIT to Leetify extension for FACEIT injection");
   window.addEventListener("message", async (event) => {
     if (event.data && event.data.type == "fromPage") {
       const response = await chrome.runtime.sendMessage(event.data.payload);
-      window.postMessage({ type: "fromExtension", payload: response });
+      window.postMessage({
+        type: "fromExtension",
+        requestId: event.data.requestId,
+        payload: response,
+      });
     }
   });
 

@@ -1,7 +1,7 @@
 @config "../tailwind.inject.config.js";
 
 @theme {
-  --color-leetify: #f84982;
+  --color-leetify: #df4275;
   --drop-shadow-glow: 0 0 4px var(--color-leetify);
 }
 

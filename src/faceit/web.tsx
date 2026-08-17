@@ -1,8 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import FaceitToLeetifyButton from "./FaceitToLeetifyButton";
-import { global } from "./global";
 import { FaceitToLeetifyLoadEventPayload, global } from "./global";
+import { CSREP_RETURN_PARAM, CSREP_UPLOAD_PARAM } from "../constants";
 
 console.log(
   "Loaded FACEIT to Leetify extension for FACEIT injection in web page context",
@@ -11,6 +11,14 @@ console.log(
 // Check if redirected from Leetify
 if (new URLSearchParams(location.search).get("faceit-to-leetify") === "auto") {
   global.automatic = true;
+}
+
+// Check if redirected from CSRep
+const csrepSearchParams = new URLSearchParams(location.search);
+if (csrepSearchParams.get(CSREP_UPLOAD_PARAM) === "auto") {
+  global.csrepAutomatic = true;
+  global.csrepReturnUrl =
+    csrepSearchParams.get(CSREP_RETURN_PARAM) ?? undefined;
 }
 
 // Listen for extension load event
@@ -55,7 +63,7 @@ function onDomChange() {
   // Add button root after "Watch match" button
   const div = document.createElement("div");
   div.id = "__faceit-to-leetify";
-  div.style.marginTop = "16px";
+  div.style.marginTop = "4px";
   div.style.marginBottom = "16px";
   button.after(div);
 

@@ -3,10 +3,15 @@ import {
   ServiceWorkerMessage,
   ServiceWorkerMessageType,
 } from "./messages";
-import { FACEIT_ORIGINS, LEETIFY_FRONTEND_URL } from "./constants";
-import { getLeetifyAuthToken, setLeetifyAuthToken } from "./leetify/auth/token";
-import { getProcessedDemos } from "./helpers";
 import {
+  CSREP_IMPORT_URL,
+  FACEIT_ORIGINS,
+  LEETIFY_FRONTEND_URL,
+} from "./constants";
+import { getLeetifyAuthToken, setLeetifyAuthToken } from "./leetify/auth/token";
+import { getCSRepMatches, getProcessedDemos } from "./helpers";
+import {
+  CSREP_MATCHES_STORAGE_KEY,
   INTRO_SHOWN_STORAGE_KEY,
   PROCESSED_MATCHES_STORAGE_KEY,
 } from "./storage";
@@ -97,6 +102,78 @@ async function onMessage(
         }
 
         return { id: leetifyId };
+      }
+      // Send a FACEIT demo URL to CSRep
+      case ServiceWorkerMessageType.SEND_TO_CSREP: {
+        if (!FACEIT_ORIGINS.includes(new URL(sender.url ?? "").origin)) {
+          throw new Error("SEND_TO_CSREP was not called from FACEIT origin");
+        }
+
+        console.log(`Posting URL to CSRep: ${request.payload.url}`);
+        const csrepResponse = await fetch(CSREP_IMPORT_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            url: request.payload.url,
+          }),
+        });
+        if (!csrepResponse.ok) {
+          console.error(
+            "Could not submit demo to CSRep",
+            await csrepResponse.text(),
+          );
+          return {
+            error: FaceitErrors.CSREP_IMPORT_FAILED,
+          };
+        }
+
+        const csrepData = (await csrepResponse.json()) as {
+          result?: { id: string };
+        };
+
+        if (!csrepData.result?.id) {
+          console.error("CSRep returned no match ID");
+          return {
+            error: FaceitErrors.CSREP_IMPORT_FAILED,
+          };
+        }
+
+        console.log(
+          `Posted to CSRep, returned CSRep match ID: ${csrepData.result.id}`,
+        );
+
+        const csrepFaceitId = request.payload.faceitId;
+        const csrepId = csrepData.result.id;
+
+        // Add to CSRep matches if doesn't exists
+        const csrepMatches = await getCSRepMatches();
+        if (!csrepMatches.some((match) => match.faceitId === csrepFaceitId)) {
+          csrepMatches.push({
+            faceitId: csrepFaceitId,
+            csrepId,
+            timestamp: Date.now(),
+          });
+
+          await chrome.storage.local.set({
+            [CSREP_MATCHES_STORAGE_KEY]: csrepMatches,
+          });
+        }
+
+        return { id: csrepId };
+      }
+      // Returns the CSRep match for a FACEIT match, if already submitted
+      case ServiceWorkerMessageType.GET_CSREP_MATCH: {
+        if (!FACEIT_ORIGINS.includes(new URL(sender.url ?? "").origin)) {
+          throw new Error("GET_CSREP_MATCH was not called from FACEIT origin");
+        }
+
+        const csrepMatches = await getCSRepMatches();
+
+        return csrepMatches.find(
+          (match) => match.faceitId === request.payload.faceitId,
+        );
       }
       // Returns if a match has already been processed
       case ServiceWorkerMessageType.GET_PROCESSED_DEMO: {

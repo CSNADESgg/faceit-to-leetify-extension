@@ -1,0 +1,60 @@
+.__csrep-upload {
+  display: contents;
+}
+
+.__csrep-upload-arrow {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  color: #737373;
+}
+
+.__csrep-upload-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 4px;
+  background-color: #14231d;
+  padding: 4px 12px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #0df397;
+  transition:
+    background-color 100ms,
+    filter 100ms;
+}
+
+.__csrep-upload-button:hover {
+  background-color: #1e3a2c;
+  filter: brightness(1.15);
+}
+
+.__csrep-import-button {
+  display: inline-flex;
+  height: 36px;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+  background-color: #14231d;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #0df397;
+  transition:
+    background-color 100ms,
+    filter 100ms;
+}
+
+.__csrep-import-button:hover {
+  background-color: #1e3a2c;
+  filter: brightness(1.15);
+}

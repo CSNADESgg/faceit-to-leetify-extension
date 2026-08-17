@@ -38,6 +38,11 @@ export default (browser) => ({
       js: ["leetify/contentScript.js"],
       css: ["styles.inject.css"],
     },
+    {
+      matches: ["https://csrep.gg/*"],
+      js: ["csrep/contentScript.js"],
+      css: ["styles.csrep.css"],
+    },
   ],
   background:
     browser === "firefox"
@@ -70,4 +75,5 @@ export default (browser) => ({
         }
       : undefined,
   permissions: browser === "chrome" ? ["offscreen", "storage"] : ["storage"],
+  host_permissions: ["https://csrep.gg/*"],
 });

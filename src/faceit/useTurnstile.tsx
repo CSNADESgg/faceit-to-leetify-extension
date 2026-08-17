@@ -11,6 +11,7 @@ export default function useTurnstile(id: string): TurnstileCaptcha {
   const widgetId = `faceit-to-leetify__turnstile__${id}`;
   const turnstileSiteKeyPromiseRef = useRef(defer<string>());
   const siteKeySearchedRef = useRef(false);
+  const renderedWidgetRef = useRef<string>();
 
   const getToken = useCallback(async () => {
     const siteKey = await turnstileSiteKeyPromiseRef.current;
@@ -25,8 +26,14 @@ export default function useTurnstile(id: string): TurnstileCaptcha {
       100, // 100ms interval = max 3s total
     );
 
+    // Turnstile rejects a render into a container that already holds a widget
+    if (renderedWidgetRef.current !== undefined) {
+      window.turnstile!.remove(renderedWidgetRef.current);
+      renderedWidgetRef.current = undefined;
+    }
+
     return new Promise<string>((resolve) => {
-      window.turnstile!.render(`#${widgetId}`, {
+      renderedWidgetRef.current = window.turnstile!.render(`#${widgetId}`, {
         sitekey: siteKey,
         action: "matchroomFinished_downloadDemos",
         callback: (token) => {

@@ -8,9 +8,17 @@ import {
 import { global } from "./global";
 import FaceitToast from "./FaceitToast";
 import clsx from "clsx";
-import { LEETIFY_PROCESS_LIMIT, LEETIFY_OLD_DEMO_WARNING } from "../constants";
+import {
+  CSREP_MATCH_URL,
+  CSREP_ORIGIN,
+  LEETIFY_PROCESS_LIMIT,
+  LEETIFY_OLD_DEMO_WARNING,
+} from "../constants";
 import WarningIcon from "../components/WarningIcon";
-import { ProcessedMatch } from "../storage";
+import CSRepIcon from "../components/CSRepIcon";
+import LeetifyIcon from "../components/LeetifyIcon";
+import UploadArrow from "../components/UploadArrow";
+import { CSRepMatch, ProcessedMatch } from "../storage";
 import { sendMessage } from "../helpers";
 
 // Get match ID from URL
@@ -23,6 +31,22 @@ function getFaceitMatchId() {
   }
 
   return id;
+}
+
+// Returns to wherever the import was started from, defaulting to the match page
+function getCSRepRedirectUrl(csrepId: string) {
+  const returnUrl = global.csrepReturnUrl;
+  if (returnUrl) {
+    try {
+      if (new URL(returnUrl).origin === CSREP_ORIGIN) {
+        return returnUrl;
+      }
+    } catch {
+      // Fall through to the match page
+    }
+  }
+
+  return `${CSREP_MATCH_URL}/${csrepId}`;
 }
 
 function getLeetifyRedirectUrl(leetifyId: string, isOldDemo?: boolean) {
@@ -41,6 +65,8 @@ export default function FaceitToLeetifyButton() {
     "leetify",
     "matchroomFinished_downloadDemos",
   );
+  const { component: CSRepCaptcha, getToken: getCSRepToken } =
+    useTurnstileCaptcha("csrep", "matchroomFinished_downloadDemos");
 
   const automaticallyUpload = !!global.automatic;
   const [leetifyId, setLeetifyId] = useState<string>();
@@ -53,8 +79,11 @@ export default function FaceitToLeetifyButton() {
   const [warning, setWarning] = useState<string>();
   const [showLoginButton, setShowLoginButton] = useState(false);
   const [isOldDemo, setIsOldDemo] = useState(false);
+  const csrepAutomatically = !!global.csrepAutomatic;
+  const [csrepLoading, setCsrepLoading] = useState(csrepAutomatically);
+  const [csrepId, setCsrepId] = useState<string>();
 
-  async function handleClick() {
+  async function handleClick(auto = false) {
     const id = getFaceitMatchId();
 
     setLoading(true);
@@ -124,6 +153,20 @@ export default function FaceitToLeetifyButton() {
       console.log(`Got signed URL: ${url}`);
       setLoadingStep("upload");
 
+      // Auto upload sends the same signed URL to CSRep, so only one captcha
+      // has to be solved. A manual upload only goes where it was asked to.
+      if (auto && !csrepId) {
+        const csrepResponse: { error: string } | { id: string } =
+          await sendMessage({
+            type: ServiceWorkerMessageType.SEND_TO_CSREP,
+            payload: { url, faceitId: id },
+          } satisfies ServiceWorkerMessage);
+
+        if (csrepResponse && !("error" in csrepResponse)) {
+          setCsrepId(csrepResponse.id);
+        }
+      }
+
       // Send to service worker
       const response: { error: string } | { id: string } = await sendMessage({
         type: ServiceWorkerMessageType.SEND_TO_LEETIFY,
@@ -166,6 +209,89 @@ export default function FaceitToLeetifyButton() {
     }
   }
 
+  async function handleCSRepClick() {
+    const id = getFaceitMatchId();
+
+    setCsrepLoading(true);
+    setError(undefined);
+
+    try {
+      const faceitMatchDetailsResponse = await fetch(
+        `https://www.faceit.com/api/match/v2/match/${id}`,
+      );
+      if (!faceitMatchDetailsResponse.ok) {
+        setError("Could not get FACEIT match details. Is FACEIT down?");
+        console.error(
+          "FACEIT match details response:",
+          await faceitMatchDetailsResponse.text(),
+        );
+        return;
+      }
+      const faceitMatchDetails = await faceitMatchDetailsResponse.json();
+
+      if (faceitMatchDetails.payload.demoURLs.length !== 1) {
+        setError(
+          "More than 1 demo URL was found. This is not currently supported.",
+        );
+        return;
+      }
+      const demoUrl = faceitMatchDetails.payload.demoURLs[0];
+
+      const token = await getCSRepToken();
+      const faceitDemoResponse = await fetch(
+        `https://www.faceit.com/api/download/v2/demos/download-url`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            resource_url: demoUrl,
+            captcha_token: token,
+          }),
+        },
+      );
+      if (!faceitDemoResponse.ok) {
+        setError("Could not get demo URL. Is FACEIT down?");
+        console.error(
+          "FACEIT demo URL response:",
+          await faceitDemoResponse.text(),
+        );
+        return;
+      }
+
+      const faceitDemoData = await faceitDemoResponse.json();
+      const url = faceitDemoData.payload.download_url;
+
+      const response: { error: string } | { id: string } = await sendMessage({
+        type: ServiceWorkerMessageType.SEND_TO_CSREP,
+        payload: { url, faceitId: id },
+      } satisfies ServiceWorkerMessage);
+
+      if (!response) {
+        setError("No response from extension");
+        return;
+      }
+      if ("error" in response) {
+        if (response.error === FaceitErrors.CSREP_IMPORT_FAILED) {
+          setError("CSRep could not process this demo.");
+          return;
+        }
+        throw new Error(response.error);
+      }
+
+      // Redirect back to CSRep if was automatic
+      if (csrepAutomatically) {
+        location.href = getCSRepRedirectUrl(response.id);
+        return;
+      }
+
+      setCsrepId(response.id);
+    } catch (error) {
+      console.error(error);
+      setError(error.toString());
+    } finally {
+      setCsrepLoading(false);
+    }
+  }
+
   // Wait for demo countdown to finish
   const [waitingForCountdown, setIsWaitingForCountdown] = useState(false);
   const [hasCountdown, setHasCountdown] = useState(false);
@@ -190,7 +316,7 @@ export default function FaceitToLeetifyButton() {
       // Trigger upload if waiting for countdown to finish
       if (waitingForCountdown && !hasCountdown) {
         setIsWaitingForCountdown(false);
-        handleClick();
+        handleClick(global.autoUpload);
       }
     }
 
@@ -233,7 +359,18 @@ export default function FaceitToLeetifyButton() {
       if (automaticallyUpload) {
         // Wait a bit for initial Turnstile to load
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        handleClick();
+        handleClick(global.autoUpload);
+      }
+    })();
+  }, []);
+
+  // Auto-trigger if redirect from CSRep
+  useEffect(() => {
+    (async () => {
+      if (csrepAutomatically) {
+        // Wait a bit for initial Turnstile to load
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        handleCSRepClick();
       }
     })();
   }, []);
@@ -259,6 +396,22 @@ export default function FaceitToLeetifyButton() {
     })();
   }, []);
 
+  // Fetch extension storage to check if match has already been sent to CSRep
+  useEffect(() => {
+    (async () => {
+      const response: CSRepMatch | undefined = await sendMessage({
+        type: ServiceWorkerMessageType.GET_CSREP_MATCH,
+        payload: { faceitId: getFaceitMatchId() },
+      } satisfies ServiceWorkerMessage);
+
+      if (!response) {
+        return;
+      }
+
+      setCsrepId(response.csrepId);
+    })();
+  }, []);
+
   return (
     <>
       {showLoginButton ? (
@@ -270,31 +423,7 @@ export default function FaceitToLeetifyButton() {
         >
           LOG IN TO LEETIFY
         </a>
-      ) : loading ? (
-        <div className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:rounded-sm csn:gap-2">
-          <svg
-            aria-hidden="true"
-            className="csn:h-4 csn:w-4 csn:animate-spin csn:fill-white csn:text-gray-300/60"
-            viewBox="0 0 100 101"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z"
-              fill="currentColor"
-            />
-            <path
-              d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z"
-              fill="currentFill"
-            />
-          </svg>
-          <span className="csn:font-bold csn:text-white csn:text-xs">
-            {loadingStep === "auth" && "AUTHENTICATING..."}
-            {loadingStep === "demo" && "GETTING DEMO..."}
-            {loadingStep === "upload" && "UPLOADING TO LEETIFY..."}
-          </span>
-        </div>
-      ) : hasCountdown ? (
+      ) : hasCountdown && !loading ? (
         <>
           <button
             className={clsx(
@@ -316,23 +445,99 @@ export default function FaceitToLeetifyButton() {
             </p>
           )}
         </>
-      ) : !leetifyId ? (
-        <button
-          className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:block csn:h-8 csn:w-full csn:cursor-pointer csn:rounded-sm csn:border-0 csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
-          onClick={handleClick}
-        >
-          UPLOAD TO LEETIFY
-        </button>
       ) : (
-        <a
-          className="csn:!bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:gap-2 csn:rounded-sm csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
-          href={getLeetifyRedirectUrl(leetifyId, isOldDemo)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {isOldDemo && <WarningIcon />}
-          VIEW ON LEETIFY
-        </a>
+        <>
+          <div className="csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:gap-3 csn:font-bold csn:text-white/80">
+            <UploadArrow />
+            Upload Demo
+            <UploadArrow />
+          </div>
+          <div className="csn:mt-1 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:overflow-hidden csn:rounded-sm">
+            {csrepId ? (
+              <button
+                className="csn:flex csn:h-full csn:w-1/2 csn:cursor-pointer csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:bg-[#14231d] csn:px-3 csn:font-bold csn:text-[#0df397] csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
+                onClick={() =>
+                  window.open(
+                    `${CSREP_MATCH_URL}/${csrepId}`,
+                    "_blank",
+                    "noopener",
+                  )
+                }
+              >
+                <CSRepIcon />
+                VIEW MATCH
+              </button>
+            ) : (
+              <button
+                className={clsx(
+                  "csn:flex csn:h-full csn:w-1/2 csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:bg-[#14231d] csn:px-3 csn:font-bold csn:text-[#0df397] csn:brightness-100 csn:transition-all csn:duration-100",
+                  csrepLoading
+                    ? "csn:!cursor-default"
+                    : "csn:cursor-pointer csn:hover:brightness-125",
+                )}
+                onClick={handleCSRepClick}
+                disabled={csrepLoading}
+              >
+                <CSRepIcon />
+                {csrepLoading ? "SENDING..." : "CSREP"}
+              </button>
+            )}
+            {leetifyId ? (
+              <button
+                className="csn:bg-leetify csn:flex csn:h-full csn:w-1/2 csn:cursor-pointer csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:px-3 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
+                onClick={() =>
+                  window.open(
+                    getLeetifyRedirectUrl(leetifyId, isOldDemo),
+                    "_blank",
+                    "noopener",
+                  )
+                }
+              >
+                {isOldDemo ? <WarningIcon /> : <LeetifyIcon />}
+                VIEW MATCH
+              </button>
+            ) : (
+              <button
+                className={clsx(
+                  "csn:bg-leetify csn:flex csn:h-full csn:w-1/2 csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:px-3 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100",
+                  loading
+                    ? "csn:!cursor-default"
+                    : "csn:cursor-pointer csn:hover:brightness-125",
+                )}
+                onClick={() => handleClick()}
+                disabled={loading}
+              >
+                {loading ? (
+                  <svg
+                    aria-hidden="true"
+                    className="csn:h-4 csn:w-4 csn:animate-spin csn:fill-white csn:text-gray-300/60"
+                    viewBox="0 0 100 101"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M100 50.5908C100 78.2051 77.6142 100.591 50 100.591C22.3858 100.591 0 78.2051 0 50.5908C0 22.9766 22.3858 0.59082 50 0.59082C77.6142 0.59082 100 22.9766 100 50.5908ZM9.08144 50.5908C9.08144 73.1895 27.4013 91.5094 50 91.5094C72.5987 91.5094 90.9186 73.1895 90.9186 50.5908C90.9186 27.9921 72.5987 9.67226 50 9.67226C27.4013 9.67226 9.08144 27.9921 9.08144 50.5908Z"
+                      fill="currentColor"
+                    />
+                    <path
+                      d="M93.9676 39.0409C96.393 38.4038 97.8624 35.9116 97.0079 33.5539C95.2932 28.8227 92.871 24.3692 89.8167 20.348C85.8452 15.1192 80.8826 10.7238 75.2124 7.41289C69.5422 4.10194 63.2754 1.94025 56.7698 1.05124C51.7666 0.367541 46.6976 0.446843 41.7345 1.27873C39.2613 1.69328 37.813 4.19778 38.4501 6.62326C39.0873 9.04874 41.5694 10.4717 44.0505 10.1071C47.8511 9.54855 51.7191 9.52689 55.5402 10.0491C60.8642 10.7766 65.9928 12.5457 70.6331 15.2552C75.2735 17.9648 79.3347 21.5619 82.5849 25.841C84.9175 28.9121 86.7997 32.2913 88.1811 35.8758C89.083 38.2158 91.5421 39.6781 93.9676 39.0409Z"
+                      fill="currentFill"
+                    />
+                  </svg>
+                ) : (
+                  <LeetifyIcon />
+                )}
+                {loading
+                  ? loadingStep === "auth"
+                    ? "AUTH..."
+                    : loadingStep === "demo"
+                      ? "DEMO..."
+                      : "UPLOADING..."
+                  : "LEETIFY"}
+              </button>
+            )}
+          </div>
+        </>
       )}
 
       {error && (
@@ -385,6 +590,7 @@ export default function FaceitToLeetifyButton() {
       )}
 
       <Captcha />
+      <CSRepCaptcha />
     </>
   );
 }
