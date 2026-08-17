@@ -29,10 +29,17 @@ export async function getProcessedDemos() {
 }
 
 // postMessage with reply
+let lastRequestId = 0;
+
 export async function sendMessage(message: any) {
+  const requestId = ++lastRequestId;
+
   return new Promise<any>((resolve) => {
     function onMessage(event: MessageEvent) {
-      if (event.data?.type === "fromExtension") {
+      if (
+        event.data?.type === "fromExtension" &&
+        event.data.requestId === requestId
+      ) {
         window.removeEventListener("message", onMessage);
         resolve(event.data.payload);
       }
@@ -41,6 +48,7 @@ export async function sendMessage(message: any) {
     window.addEventListener("message", onMessage);
     window.postMessage({
       type: "fromPage",
+      requestId,
       payload: message,
     });
   });
