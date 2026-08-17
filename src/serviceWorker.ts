@@ -3,7 +3,11 @@ import {
   ServiceWorkerMessage,
   ServiceWorkerMessageType,
 } from "./messages";
-import { FACEIT_ORIGINS, LEETIFY_FRONTEND_URL } from "./constants";
+import {
+  CSREP_IMPORT_URL,
+  FACEIT_ORIGINS,
+  LEETIFY_FRONTEND_URL,
+} from "./constants";
 import { getLeetifyAuthToken, setLeetifyAuthToken } from "./leetify/auth/token";
 import { getProcessedDemos } from "./helpers";
 import {
@@ -97,6 +101,49 @@ async function onMessage(
         }
 
         return { id: leetifyId };
+      }
+      // Send a FACEIT demo URL to CSRep
+      case ServiceWorkerMessageType.SEND_TO_CSREP: {
+        if (!FACEIT_ORIGINS.includes(new URL(sender.url ?? "").origin)) {
+          throw new Error("SEND_TO_CSREP was not called from FACEIT origin");
+        }
+
+        console.log(`Posting URL to CSRep: ${request.payload.url}`);
+        const csrepResponse = await fetch(CSREP_IMPORT_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            url: request.payload.url,
+          }),
+        });
+        if (!csrepResponse.ok) {
+          console.error(
+            "Could not submit demo to CSRep",
+            await csrepResponse.text(),
+          );
+          return {
+            error: FaceitErrors.CSREP_IMPORT_FAILED,
+          };
+        }
+
+        const csrepData = (await csrepResponse.json()) as {
+          result?: { id: string };
+        };
+
+        if (!csrepData.result?.id) {
+          console.error("CSRep returned no match ID");
+          return {
+            error: FaceitErrors.CSREP_IMPORT_FAILED,
+          };
+        }
+
+        console.log(
+          `Posted to CSRep, returned CSRep match ID: ${csrepData.result.id}`,
+        );
+
+        return { id: csrepData.result.id };
       }
       // Returns if a match has already been processed
       case ServiceWorkerMessageType.GET_PROCESSED_DEMO: {

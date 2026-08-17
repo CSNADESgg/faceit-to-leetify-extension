@@ -70,4 +70,5 @@ export default (browser) => ({
         }
       : undefined,
   permissions: browser === "chrome" ? ["offscreen", "storage"] : ["storage"],
+  host_permissions: ["https://csrep.gg/*"],
 });

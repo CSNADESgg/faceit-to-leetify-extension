@@ -8,8 +8,15 @@ import {
 import { global } from "./global";
 import FaceitToast from "./FaceitToast";
 import clsx from "clsx";
-import { LEETIFY_PROCESS_LIMIT, LEETIFY_OLD_DEMO_WARNING } from "../constants";
+import {
+  CSREP_MATCH_URL,
+  LEETIFY_PROCESS_LIMIT,
+  LEETIFY_OLD_DEMO_WARNING,
+} from "../constants";
 import WarningIcon from "../components/WarningIcon";
+import CSRepIcon from "../components/CSRepIcon";
+import LeetifyIcon from "../components/LeetifyIcon";
+import UploadArrow from "../components/UploadArrow";
 import { ProcessedMatch } from "../storage";
 import { sendMessage } from "../helpers";
 
@@ -41,6 +48,8 @@ export default function FaceitToLeetifyButton() {
     "leetify",
     "matchroomFinished_downloadDemos",
   );
+  const { component: CSRepCaptcha, getToken: getCSRepToken } =
+    useTurnstileCaptcha("csrep", "matchroomFinished_downloadDemos");
 
   const automaticallyUpload = !!global.automatic;
   const [leetifyId, setLeetifyId] = useState<string>();
@@ -53,6 +62,8 @@ export default function FaceitToLeetifyButton() {
   const [warning, setWarning] = useState<string>();
   const [showLoginButton, setShowLoginButton] = useState(false);
   const [isOldDemo, setIsOldDemo] = useState(false);
+  const [csrepLoading, setCsrepLoading] = useState(false);
+  const [csrepId, setCsrepId] = useState<string>();
 
   async function handleClick() {
     const id = getFaceitMatchId();
@@ -163,6 +174,83 @@ export default function FaceitToLeetifyButton() {
       setError(error.toString());
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCSRepClick() {
+    const id = getFaceitMatchId();
+
+    setCsrepLoading(true);
+    setError(undefined);
+
+    try {
+      const faceitMatchDetailsResponse = await fetch(
+        `https://www.faceit.com/api/match/v2/match/${id}`,
+      );
+      if (!faceitMatchDetailsResponse.ok) {
+        setError("Could not get FACEIT match details. Is FACEIT down?");
+        console.error(
+          "FACEIT match details response:",
+          await faceitMatchDetailsResponse.text(),
+        );
+        return;
+      }
+      const faceitMatchDetails = await faceitMatchDetailsResponse.json();
+
+      if (faceitMatchDetails.payload.demoURLs.length !== 1) {
+        setError(
+          "More than 1 demo URL was found. This is not currently supported.",
+        );
+        return;
+      }
+      const demoUrl = faceitMatchDetails.payload.demoURLs[0];
+
+      const token = await getCSRepToken();
+      const faceitDemoResponse = await fetch(
+        `https://www.faceit.com/api/download/v2/demos/download-url`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            resource_url: demoUrl,
+            captcha_token: token,
+          }),
+        },
+      );
+      if (!faceitDemoResponse.ok) {
+        setError("Could not get demo URL. Is FACEIT down?");
+        console.error(
+          "FACEIT demo URL response:",
+          await faceitDemoResponse.text(),
+        );
+        return;
+      }
+
+      const faceitDemoData = await faceitDemoResponse.json();
+      const url = faceitDemoData.payload.download_url;
+
+      const response: { error: string } | { id: string } = await sendMessage({
+        type: ServiceWorkerMessageType.SEND_TO_CSREP,
+        payload: { url },
+      } satisfies ServiceWorkerMessage);
+
+      if (!response) {
+        setError("No response from extension");
+        return;
+      }
+      if ("error" in response) {
+        if (response.error === FaceitErrors.CSREP_IMPORT_FAILED) {
+          setError("CSRep could not process this demo.");
+          return;
+        }
+        throw new Error(response.error);
+      }
+
+      setCsrepId(response.id);
+    } catch (error) {
+      console.error(error);
+      setError(error.toString());
+    } finally {
+      setCsrepLoading(false);
     }
   }
 
@@ -317,12 +405,51 @@ export default function FaceitToLeetifyButton() {
           )}
         </>
       ) : !leetifyId ? (
-        <button
-          className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:block csn:h-8 csn:w-full csn:cursor-pointer csn:rounded-sm csn:border-0 csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
-          onClick={handleClick}
-        >
-          UPLOAD TO LEETIFY
-        </button>
+        <>
+          <div className="csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:gap-3 csn:font-bold csn:text-white/80">
+            <UploadArrow />
+            Upload Demo
+            <UploadArrow />
+          </div>
+          <div className="csn:mt-1 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:overflow-hidden csn:rounded-sm">
+            {csrepId ? (
+              <button
+                className="csn:flex csn:h-full csn:w-1/2 csn:cursor-pointer csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:bg-[#14231d] csn:px-3 csn:font-bold csn:text-[#0df397] csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
+                onClick={() =>
+                  window.open(
+                    `${CSREP_MATCH_URL}/${csrepId}`,
+                    "_blank",
+                    "noopener",
+                  )
+                }
+              >
+                <CSRepIcon />
+                VIEW MATCH
+              </button>
+            ) : (
+              <button
+                className={clsx(
+                  "csn:flex csn:h-full csn:w-1/2 csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:bg-[#14231d] csn:px-3 csn:font-bold csn:text-[#0df397] csn:brightness-100 csn:transition-all csn:duration-100",
+                  csrepLoading
+                    ? "csn:!cursor-default"
+                    : "csn:cursor-pointer csn:hover:brightness-125",
+                )}
+                onClick={handleCSRepClick}
+                disabled={csrepLoading}
+              >
+                <CSRepIcon />
+                {csrepLoading ? "SENDING..." : "CSREP"}
+              </button>
+            )}
+            <button
+              className="csn:bg-leetify csn:flex csn:h-full csn:w-1/2 csn:cursor-pointer csn:items-center csn:justify-center csn:gap-2 csn:border-0 csn:px-3 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
+              onClick={handleClick}
+            >
+              <LeetifyIcon />
+              LEETIFY
+            </button>
+          </div>
+        </>
       ) : (
         <a
           className="csn:!bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:gap-2 csn:rounded-sm csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
@@ -385,6 +512,7 @@ export default function FaceitToLeetifyButton() {
       )}
 
       <Captcha />
+      <CSRepCaptcha />
     </>
   );
 }

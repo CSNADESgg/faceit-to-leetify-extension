@@ -55,7 +55,7 @@ function onDomChange() {
   // Add button root after "Watch match" button
   const div = document.createElement("div");
   div.id = "__faceit-to-leetify";
-  div.style.marginTop = "16px";
+  div.style.marginTop = "4px";
   div.style.marginBottom = "16px";
   button.after(div);
 

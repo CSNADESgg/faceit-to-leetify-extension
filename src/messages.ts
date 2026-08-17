@@ -5,6 +5,7 @@ interface Action<Type, Payload> {
 
 export enum ServiceWorkerMessageType {
   SEND_TO_LEETIFY = "SEND_TO_LEETIFY",
+  SEND_TO_CSREP = "SEND_TO_CSREP",
   LEETIFY_AUTH_TOKEN = "LEETIFY_AUTH_TOKEN",
   GET_PROCESSED_DEMO = "GET_PROCESSED_DEMO",
 }
@@ -14,6 +15,7 @@ export type ServiceWorkerMessage =
       ServiceWorkerMessageType.SEND_TO_LEETIFY,
       { url: string; faceitId: string; isOldDemo: boolean }
     >
+  | Action<ServiceWorkerMessageType.SEND_TO_CSREP, { url: string }>
   | Action<ServiceWorkerMessageType.LEETIFY_AUTH_TOKEN, { authToken?: string }>
   | Action<
       ServiceWorkerMessageType.GET_PROCESSED_DEMO,
@@ -23,4 +25,5 @@ export type ServiceWorkerMessage =
 export enum FaceitErrors {
   NOT_LOGGED_IN_TO_LEETIFY = "NOT_LOGGED_IN_TO_LEETIFY",
   LEETIFY_NO_MATCH_ID = "LEETIFY_NO_MATCH_ID ",
+  CSREP_IMPORT_FAILED = "CSREP_IMPORT_FAILED",
 }
