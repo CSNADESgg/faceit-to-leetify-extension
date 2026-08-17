@@ -9,8 +9,9 @@ import {
   LEETIFY_FRONTEND_URL,
 } from "./constants";
 import { getLeetifyAuthToken, setLeetifyAuthToken } from "./leetify/auth/token";
-import { getProcessedDemos } from "./helpers";
+import { getCSRepMatches, getProcessedDemos } from "./helpers";
 import {
+  CSREP_MATCHES_STORAGE_KEY,
   INTRO_SHOWN_STORAGE_KEY,
   PROCESSED_MATCHES_STORAGE_KEY,
 } from "./storage";
@@ -143,7 +144,36 @@ async function onMessage(
           `Posted to CSRep, returned CSRep match ID: ${csrepData.result.id}`,
         );
 
-        return { id: csrepData.result.id };
+        const csrepFaceitId = request.payload.faceitId;
+        const csrepId = csrepData.result.id;
+
+        // Add to CSRep matches if doesn't exists
+        const csrepMatches = await getCSRepMatches();
+        if (!csrepMatches.some((match) => match.faceitId === csrepFaceitId)) {
+          csrepMatches.push({
+            faceitId: csrepFaceitId,
+            csrepId,
+            timestamp: Date.now(),
+          });
+
+          await chrome.storage.local.set({
+            [CSREP_MATCHES_STORAGE_KEY]: csrepMatches,
+          });
+        }
+
+        return { id: csrepId };
+      }
+      // Returns the CSRep match for a FACEIT match, if already submitted
+      case ServiceWorkerMessageType.GET_CSREP_MATCH: {
+        if (!FACEIT_ORIGINS.includes(new URL(sender.url ?? "").origin)) {
+          throw new Error("GET_CSREP_MATCH was not called from FACEIT origin");
+        }
+
+        const csrepMatches = await getCSRepMatches();
+
+        return csrepMatches.find(
+          (match) => match.faceitId === request.payload.faceitId,
+        );
       }
       // Returns if a match has already been processed
       case ServiceWorkerMessageType.GET_PROCESSED_DEMO: {

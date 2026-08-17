@@ -1,4 +1,9 @@
-import { PROCESSED_MATCHES_STORAGE_KEY, ProcessedMatch } from "./storage";
+import {
+  CSREP_MATCHES_STORAGE_KEY,
+  CSRepMatch,
+  PROCESSED_MATCHES_STORAGE_KEY,
+  ProcessedMatch,
+} from "./storage";
 
 // https://github.com/leetify/leetify-gcpd-upload/blob/main/src/helpers/defer.ts
 export function defer<T>() {
@@ -26,6 +31,15 @@ export async function getProcessedDemos() {
     };
 
   return processedDemos ?? [];
+}
+
+export async function getCSRepMatches() {
+  const { [CSREP_MATCHES_STORAGE_KEY]: csrepMatches } =
+    (await chrome.storage.local.get(CSREP_MATCHES_STORAGE_KEY)) as {
+      [CSREP_MATCHES_STORAGE_KEY]?: CSRepMatch[];
+    };
+
+  return csrepMatches ?? [];
 }
 
 // postMessage with reply
