@@ -65,7 +65,7 @@ export default function FaceitToLeetifyButton() {
   const [csrepLoading, setCsrepLoading] = useState(false);
   const [csrepId, setCsrepId] = useState<string>();
 
-  async function handleClick() {
+  async function handleClick(auto = false) {
     const id = getFaceitMatchId();
 
     setLoading(true);
@@ -134,6 +134,20 @@ export default function FaceitToLeetifyButton() {
       const url = faceitDemoData.payload.download_url;
       console.log(`Got signed URL: ${url}`);
       setLoadingStep("upload");
+
+      // Auto upload sends the same signed URL to CSRep, so only one captcha
+      // has to be solved. A manual upload only goes where it was asked to.
+      if (auto && !csrepId) {
+        const csrepResponse: { error: string } | { id: string } =
+          await sendMessage({
+            type: ServiceWorkerMessageType.SEND_TO_CSREP,
+            payload: { url, faceitId: id },
+          } satisfies ServiceWorkerMessage);
+
+        if (csrepResponse && !("error" in csrepResponse)) {
+          setCsrepId(csrepResponse.id);
+        }
+      }
 
       // Send to service worker
       const response: { error: string } | { id: string } = await sendMessage({
@@ -278,7 +292,7 @@ export default function FaceitToLeetifyButton() {
       // Trigger upload if waiting for countdown to finish
       if (waitingForCountdown && !hasCountdown) {
         setIsWaitingForCountdown(false);
-        handleClick();
+        handleClick(global.autoUpload);
       }
     }
 
@@ -321,7 +335,7 @@ export default function FaceitToLeetifyButton() {
       if (automaticallyUpload) {
         // Wait a bit for initial Turnstile to load
         await new Promise((resolve) => setTimeout(resolve, 1000));
-        handleClick();
+        handleClick(global.autoUpload);
       }
     })();
   }, []);
@@ -455,7 +469,7 @@ export default function FaceitToLeetifyButton() {
                     ? "csn:!cursor-default"
                     : "csn:cursor-pointer csn:hover:brightness-125",
                 )}
-                onClick={handleClick}
+                onClick={() => handleClick()}
                 disabled={loading}
               >
                 {loading ? (
