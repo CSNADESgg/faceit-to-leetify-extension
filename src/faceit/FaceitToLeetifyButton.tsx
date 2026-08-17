@@ -10,6 +10,7 @@ import FaceitToast from "./FaceitToast";
 import clsx from "clsx";
 import {
   CSREP_MATCH_URL,
+  CSREP_ORIGIN,
   LEETIFY_PROCESS_LIMIT,
   LEETIFY_OLD_DEMO_WARNING,
 } from "../constants";
@@ -30,6 +31,22 @@ function getFaceitMatchId() {
   }
 
   return id;
+}
+
+// Returns to wherever the import was started from, defaulting to the match page
+function getCSRepRedirectUrl(csrepId: string) {
+  const returnUrl = global.csrepReturnUrl;
+  if (returnUrl) {
+    try {
+      if (new URL(returnUrl).origin === CSREP_ORIGIN) {
+        return returnUrl;
+      }
+    } catch {
+      // Fall through to the match page
+    }
+  }
+
+  return `${CSREP_MATCH_URL}/${csrepId}`;
 }
 
 function getLeetifyRedirectUrl(leetifyId: string, isOldDemo?: boolean) {
@@ -62,7 +79,8 @@ export default function FaceitToLeetifyButton() {
   const [warning, setWarning] = useState<string>();
   const [showLoginButton, setShowLoginButton] = useState(false);
   const [isOldDemo, setIsOldDemo] = useState(false);
-  const [csrepLoading, setCsrepLoading] = useState(false);
+  const csrepAutomatically = !!global.csrepAutomatic;
+  const [csrepLoading, setCsrepLoading] = useState(csrepAutomatically);
   const [csrepId, setCsrepId] = useState<string>();
 
   async function handleClick(auto = false) {
@@ -259,6 +277,12 @@ export default function FaceitToLeetifyButton() {
         throw new Error(response.error);
       }
 
+      // Redirect back to CSRep if was automatic
+      if (csrepAutomatically) {
+        location.href = getCSRepRedirectUrl(response.id);
+        return;
+      }
+
       setCsrepId(response.id);
     } catch (error) {
       console.error(error);
@@ -336,6 +360,17 @@ export default function FaceitToLeetifyButton() {
         // Wait a bit for initial Turnstile to load
         await new Promise((resolve) => setTimeout(resolve, 1000));
         handleClick(global.autoUpload);
+      }
+    })();
+  }, []);
+
+  // Auto-trigger if redirect from CSRep
+  useEffect(() => {
+    (async () => {
+      if (csrepAutomatically) {
+        // Wait a bit for initial Turnstile to load
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        handleCSRepClick();
       }
     })();
   }, []);

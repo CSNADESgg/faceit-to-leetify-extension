@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import FaceitToLeetifyButton from "./FaceitToLeetifyButton";
 import { FaceitToLeetifyLoadEventPayload, global } from "./global";
+import { CSREP_RETURN_PARAM, CSREP_UPLOAD_PARAM } from "../constants";
 
 console.log(
   "Loaded FACEIT to Leetify extension for FACEIT injection in web page context",
@@ -10,6 +11,14 @@ console.log(
 // Check if redirected from Leetify
 if (new URLSearchParams(location.search).get("faceit-to-leetify") === "auto") {
   global.automatic = true;
+}
+
+// Check if redirected from CSRep
+const csrepSearchParams = new URLSearchParams(location.search);
+if (csrepSearchParams.get(CSREP_UPLOAD_PARAM) === "auto") {
+  global.csrepAutomatic = true;
+  global.csrepReturnUrl =
+    csrepSearchParams.get(CSREP_RETURN_PARAM) ?? undefined;
 }
 
 // Listen for extension load event

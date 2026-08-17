@@ -13,6 +13,7 @@ const sourceFiles = [
   "src/leetify/auth/contentScript.ts",
   "src/leetify/auth/offscreen.ts",
   "src/leetify/contentScript.tsx",
+  "src/csrep/contentScript.tsx",
   "src/serviceWorker.ts",
   "src/extension/toggle.ts",
 ];
@@ -89,4 +90,6 @@ async function build(browser) {
   await buildCss("styles.inject.css");
   // Build styles for popup/intro tab
   await buildCss("styles.extension.css");
+  // Build styles for CSRep
+  await buildCss("styles.csrep.css");
 }

@@ -38,6 +38,11 @@ export default (browser) => ({
       js: ["leetify/contentScript.js"],
       css: ["styles.inject.css"],
     },
+    {
+      matches: ["https://csrep.gg/*"],
+      js: ["csrep/contentScript.js"],
+      css: ["styles.csrep.css"],
+    },
   ],
   background:
     browser === "firefox"
