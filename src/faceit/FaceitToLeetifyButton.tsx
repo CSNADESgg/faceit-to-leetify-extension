@@ -36,7 +36,40 @@ function getLeetifyRedirectUrl(leetifyId: string, isOldDemo?: boolean) {
   return `https://leetify.com/app/match-details/${leetifyId}/overview?${queryParams}`;
 }
 
+// Copy the typography of FACEIT's own button above ours, so both match even
+// when FACEIT changes its font.
+function useFaceitButtonStyle(): React.CSSProperties {
+  const [style, setStyle] = useState<React.CSSProperties>({});
+  useEffect(() => {
+    const button = document
+      .querySelector("div[name=info]")
+      ?.querySelector(
+        "div:first-child > div:first-child > button > span",
+      )?.parentElement;
+    if (!button) return;
+    const label = button.querySelector("span") ?? button;
+    const box = getComputedStyle(button);
+    const text = getComputedStyle(label);
+    setStyle({
+      fontFamily: text.fontFamily,
+      fontSize: text.fontSize,
+      fontWeight: text.fontWeight as React.CSSProperties["fontWeight"],
+      letterSpacing: text.letterSpacing,
+      textTransform: text.textTransform as React.CSSProperties["textTransform"],
+      lineHeight: text.lineHeight,
+      height: box.height,
+      borderRadius: box.borderRadius,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      textAlign: "center",
+    });
+  }, []);
+  return style;
+}
+
 export default function FaceitToLeetifyButton() {
+  const faceitStyle = useFaceitButtonStyle();
   const { component: Captcha, getToken } = useTurnstileCaptcha(
     "leetify",
     "matchroomFinished_downloadDemos",
@@ -263,6 +296,7 @@ export default function FaceitToLeetifyButton() {
     <>
       {showLoginButton ? (
         <a
+          style={faceitStyle}
           className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:block csn:h-8 csn:w-full csn:rounded-sm csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
           href="https://leetify.com/auth/login"
           target="_blank"
@@ -271,7 +305,10 @@ export default function FaceitToLeetifyButton() {
           LOG IN TO LEETIFY
         </a>
       ) : loading ? (
-        <div className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:rounded-sm csn:gap-2">
+        <div
+          style={faceitStyle}
+          className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:rounded-sm csn:gap-2"
+        >
           <svg
             aria-hidden="true"
             className="csn:h-4 csn:w-4 csn:animate-spin csn:fill-white csn:text-gray-300/60"
@@ -288,7 +325,7 @@ export default function FaceitToLeetifyButton() {
               fill="currentFill"
             />
           </svg>
-          <span className="csn:font-bold csn:text-white csn:text-xs">
+          <span className="csn:text-white">
             {loadingStep === "auth" && "AUTHENTICATING..."}
             {loadingStep === "demo" && "GETTING DEMO..."}
             {loadingStep === "upload" && "UPLOADING TO LEETIFY..."}
@@ -297,6 +334,7 @@ export default function FaceitToLeetifyButton() {
       ) : hasCountdown ? (
         <>
           <button
+            style={faceitStyle}
             className={clsx(
               "csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:block csn:h-8 csn:w-full csn:rounded-sm csn:border-0 csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100",
               !waitingForCountdown
@@ -318,6 +356,7 @@ export default function FaceitToLeetifyButton() {
         </>
       ) : !leetifyId ? (
         <button
+          style={faceitStyle}
           className="csn:bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:block csn:h-8 csn:w-full csn:cursor-pointer csn:rounded-sm csn:border-0 csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
           onClick={handleClick}
         >
@@ -325,6 +364,7 @@ export default function FaceitToLeetifyButton() {
         </button>
       ) : (
         <a
+          style={faceitStyle}
           className="csn:!bg-leetify csn:drop-shadow-glow csn:mt-3 csn:mb-3.5 csn:flex csn:h-8 csn:w-full csn:items-center csn:justify-center csn:gap-2 csn:rounded-sm csn:px-6 csn:py-2 csn:font-bold csn:text-white csn:brightness-100 csn:transition-all csn:duration-100 csn:hover:brightness-125"
           href={getLeetifyRedirectUrl(leetifyId, isOldDemo)}
           target="_blank"
@@ -346,42 +386,20 @@ export default function FaceitToLeetifyButton() {
       )}
 
       {showToast && (
-        <FaceitToast>
-          <div className="csn:px-1.5 csn:py-2 csn:text-left csn:font-bold">
-            <h2 className="csn:m-0 csn:pb-2">Match is processing on Leetify</h2>
-            <p className="csn:m-0">This usually takes 2 to 15 minutes.</p>
-          </div>
-          <button
-            className="csn:w-8 csn:rounded-sm csn:border-0 csn:bg-transparent csn:p-1 csn:text-white/60 csn:transition-colors csn:hover:bg-[#484848]/80"
-            onClick={() => setShowToast(false)}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              height="24"
-              width="24"
-            >
-              <path
-                d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"
-                fill="currentColor"
-              />
-            </svg>
-          </button>
-        </FaceitToast>
+        <FaceitToast
+          busy
+          title="Match is processing on Leetify"
+          description="This usually takes 2 to 15 minutes."
+          onClose={() => setShowToast(false)}
+        />
       )}
 
       {automaticallyUpload && (
-        <FaceitToast>
-          <div className="csn:px-1.5 csn:py-2 csn:text-left">
-            <h2 className="csn:m-0 csn:pb-2">
-              Match is being automatically uploaded to Leetify
-            </h2>
-            <p className="csn:m-0">
-              Please wait until you are redirected back.
-            </p>
-          </div>
-        </FaceitToast>
+        <FaceitToast
+          busy
+          title="Uploading to Leetify"
+          description="Please wait until you are redirected back."
+        />
       )}
 
       <Captcha />
