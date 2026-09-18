@@ -1,5 +1,5 @@
 import useTurnstileCaptcha from "./useTurnstile";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   FaceitErrors,
   ServiceWorkerMessage,
@@ -8,7 +8,11 @@ import {
 import { global } from "./global";
 import FaceitToast from "./FaceitToast";
 import clsx from "clsx";
-import { LEETIFY_PROCESS_LIMIT, LEETIFY_OLD_DEMO_WARNING } from "../constants";
+import {
+  AUTO_UPLOAD_MAX_AGE,
+  LEETIFY_PROCESS_LIMIT,
+  LEETIFY_OLD_DEMO_WARNING,
+} from "../constants";
 import WarningIcon from "../components/WarningIcon";
 import { ProcessedMatch } from "../storage";
 import { sendMessage } from "../helpers";
@@ -49,6 +53,7 @@ export default function FaceitToLeetifyButton() {
     "auth",
   );
   const [showToast, setShowToast] = useState(false);
+  const [processedChecked, setProcessedChecked] = useState(false);
   const [error, setError] = useState<string>();
   const [warning, setWarning] = useState<string>();
   const [showLoginButton, setShowLoginButton] = useState(false);
@@ -213,6 +218,41 @@ export default function FaceitToLeetifyButton() {
     }
   }, [hasCountdown]);
 
+  // With auto upload on, also upload a finished match whose demo is already
+  // available (no countdown), if it ended within AUTO_UPLOAD_MAX_AGE and this
+  // browser has not uploaded it before. Runs once per page.
+  const autoUploadTriedRef = useRef(false);
+  useEffect(() => {
+    if (automaticallyUpload || autoUploadTriedRef.current) return;
+    if (!processedChecked || leetifyId || loading || hasCountdown) return;
+    autoUploadTriedRef.current = true;
+
+    (async () => {
+      // The settings reach the page shortly after it loads
+      for (let i = 0; i < 20 && !global.settingsLoaded; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!global.autoUpload) return;
+
+      const response = await fetch(
+        `https://www.faceit.com/api/match/v2/match/${getFaceitMatchId()}`,
+      );
+      if (!response.ok) return;
+      const { payload } = await response.json();
+      const finishedAt = new Date(payload?.finishedAt).getTime();
+      if (!payload?.demoURLs?.length || Number.isNaN(finishedAt)) return;
+
+      if (Date.now() - finishedAt > AUTO_UPLOAD_MAX_AGE) {
+        console.log(
+          "[FACEIT to Leetify] Not auto uploading: the match ended more than 30 days ago",
+        );
+        return;
+      }
+      console.log("[FACEIT to Leetify] Auto uploading this finished match");
+      handleClick();
+    })();
+  }, [processedChecked, leetifyId, loading, hasCountdown]);
+
   function handleOnReadyClick() {
     setIsWaitingForCountdown(true);
   }
@@ -245,6 +285,7 @@ export default function FaceitToLeetifyButton() {
         type: ServiceWorkerMessageType.GET_PROCESSED_DEMO,
         payload: { faceitId: getFaceitMatchId() },
       } satisfies ServiceWorkerMessage);
+      setProcessedChecked(true);
 
       if (!response) {
         return;
