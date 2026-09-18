@@ -1,97 +1,196 @@
-import { defer, retry } from "../helpers";
+import { retry } from "../helpers";
 
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 
 interface TurnstileCaptcha {
   component: React.ComponentType;
   getToken(): Promise<string>;
 }
 
+const LOG = "[FACEIT to Leetify]";
+const SITE_KEY = /0x4[A-Za-z0-9_-]{15,40}/g;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+// FACEIT no longer ships the site key in the scripts the page loads, but the
+// match page HTML still carries it. Check a rendered widget first.
+function findSiteKeyInPage(): string | null {
+  const widget = document.querySelector("#cf-turnstile");
+  const fromAttribute = (
+    widget?.closest("[data-sitekey]") ??
+    document.querySelector("[data-sitekey]")
+  )?.getAttribute("data-sitekey");
+  if (fromAttribute) {
+    console.log(LOG, "Turnstile site key from data-sitekey");
+    return fromAttribute;
+  }
+
+  for (const iframe of document.querySelectorAll<HTMLIFrameElement>(
+    'iframe[src*="challenges.cloudflare.com"]',
+  )) {
+    const match = iframe.src.match(SITE_KEY);
+    if (match) {
+      console.log(LOG, "Turnstile site key from widget iframe");
+      return match[0];
+    }
+  }
+
+  // Anywhere in the page HTML, inline scripts included
+  const inPage = document.documentElement.outerHTML.match(SITE_KEY);
+  if (inPage) {
+    console.log(LOG, "Turnstile site key from the page HTML");
+    return inPage[0];
+  }
+
+  console.log(
+    LOG,
+    `No key in the page. FACEIT widget: ${widget ? widget.outerHTML.slice(0, 300) : "not found"}`,
+  );
+  return null;
+}
+
+// Fallback: search every FACEIT script the page has loaded, including chunks
+// loaded after the first render, which never appear as <script> tags.
+async function findSiteKeyInScripts(): Promise<string | null> {
+  const urls = new Set<string>();
+  document
+    .querySelectorAll<HTMLScriptElement>("script[src]")
+    .forEach((script) => urls.add(script.src));
+  performance
+    .getEntriesByType("resource")
+    .forEach((entry) => urls.add(entry.name));
+
+  const candidates = [...urls].filter(
+    (url) =>
+      /faceit/.test(new URL(url, location.href).hostname) &&
+      /\.js(\?|$)/.test(url),
+  );
+  console.log(LOG, `Searching ${candidates.length} scripts for the site key`);
+
+  const results = await Promise.all(
+    candidates.map(async (url) => {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) return null;
+        const text = await response.text();
+        const keys = [...text.matchAll(SITE_KEY)];
+        if (!keys.length) return null;
+
+        // Several keys can live in one bundle: prefer the one closest to the
+        // demo download action.
+        const action = text.indexOf("downloadDemos");
+        const best =
+          action < 0
+            ? keys[0]
+            : keys.reduce((a, b) =>
+                Math.abs(b.index! - action) < Math.abs(a.index! - action)
+                  ? b
+                  : a,
+              );
+        return { url, key: best[0], nearAction: action >= 0 };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const found = results.filter(Boolean) as {
+    url: string;
+    key: string;
+    nearAction: boolean;
+  }[];
+  const best = found.find((result) => result.nearAction) ?? found[0];
+  if (best) {
+    console.log(LOG, "Turnstile site key found in", best.url);
+    return best.key;
+  }
+  return null;
+}
+
+// Load Turnstile ourselves if the page has not, and give it up to 10 s.
+async function ensureTurnstileLoaded() {
+  if (window.turnstile) return;
+  const src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+  if (!document.querySelector(`script[src^="${src}"]`)) {
+    console.log(LOG, "Turnstile is not on the page, loading it");
+    const script = document.createElement("script");
+    script.src = `${src}?render=explicit`;
+    script.async = true;
+    document.head.appendChild(script);
+  }
+  await retry(
+    () => {
+      if (!window.turnstile) {
+        throw new Error("Could not load Turnstile from Cloudflare");
+      }
+    },
+    100,
+    100,
+  );
+}
+
 export default function useTurnstile(id: string): TurnstileCaptcha {
   const widgetId = `faceit-to-leetify__turnstile__${id}`;
-  const turnstileSiteKeyPromiseRef = useRef(defer<string>());
-  const siteKeySearchedRef = useRef(false);
+  const siteKeyRef = useRef<string>();
+  const renderedWidgetRef = useRef<string>();
 
   const getToken = useCallback(async () => {
-    const siteKey = await turnstileSiteKeyPromiseRef.current;
-    // Wait up to 3s for Turnstile to load (reduced from 10s)
-    await retry(
-      () => {
-        if (!window.turnstile) {
-          throw new Error("Could not find Turnstile loaded");
-        }
-      },
-      30, // 30 attempts instead of 100
-      100, // 100ms interval = max 3s total
+    if (!siteKeyRef.current) {
+      siteKeyRef.current =
+        findSiteKeyInPage() ?? (await findSiteKeyInScripts()) ?? undefined;
+    }
+    const siteKey = siteKeyRef.current;
+    if (!siteKey) {
+      throw new Error(
+        "Could not find FACEIT's captcha site key. FACEIT probably changed its website.",
+      );
+    }
+
+    console.log(LOG, `Using site key ${siteKey.slice(0, 12)}...`);
+    await ensureTurnstileLoaded();
+
+    // Turnstile rejects a render into a container that already holds a widget
+    if (renderedWidgetRef.current !== undefined) {
+      window.turnstile!.remove(renderedWidgetRef.current);
+      renderedWidgetRef.current = undefined;
+    }
+
+    return withTimeout(
+      new Promise<string>((resolve, reject) => {
+        renderedWidgetRef.current = window.turnstile!.render(`#${widgetId}`, {
+          sitekey: siteKey,
+          action: "matchroomFinished_downloadDemos",
+          callback: (token) => {
+            console.log(LOG, "Got Turnstile token");
+            resolve(token);
+          },
+          "error-callback": () => {
+            // Drop the cached key: it may be the wrong one
+            siteKeyRef.current = undefined;
+            reject(new Error("FACEIT's captcha returned an error. Try again."));
+          },
+          "timeout-callback": () =>
+            reject(new Error("FACEIT's captcha timed out. Try again.")),
+        });
+      }),
+      60_000,
+      "FACEIT's captcha did not answer in 60 seconds. If a checkbox appeared under the button, tick it and try again.",
     );
-
-    return new Promise<string>((resolve) => {
-      window.turnstile!.render(`#${widgetId}`, {
-        sitekey: siteKey,
-        action: "matchroomFinished_downloadDemos",
-        callback: (token) => {
-          resolve(token);
-        },
-      });
-    });
   }, [widgetId]);
-
-  // Extract site key from bundle (only once)
-  useEffect(() => {
-    if (siteKeySearchedRef.current) return;
-    siteKeySearchedRef.current = true;
-
-    (async () => {
-      // FACEIT doesn't use dedicated captcha scripts anymore, search all chunk scripts
-      const faceitChunkScripts = [
-        ...document.querySelectorAll("script"),
-      ].filter((script) =>
-        /https:\/\/cdn-frontend\.faceit-cdn\.net\/web-next\/.*\/chunks\/[0-9]+.*\.js/.test(
-          script.src,
-        ),
-      );
-
-      // Search all chunk scripts in parallel for performance
-
-      const searchScript = async (chunkScript: HTMLScriptElement) => {
-        try {
-          const response = await fetch(chunkScript.src);
-          if (!response.ok) return null;
-
-          const text = await response.text();
-
-          // Look for Turnstile site key patterns
-          const patterns = [/"(0x4AAA[a-zA-Z0-9]{18})"/];
-
-          for (const pattern of patterns) {
-            const match = pattern.exec(text);
-            if (match) {
-              const siteKey = match[1];
-              return siteKey;
-            }
-          }
-          return null;
-        } catch (error) {
-          console.error("Unknown error trying to search script", chunkScript);
-          return null;
-        }
-      };
-
-      // Create promises for all scripts
-      const searchPromises = faceitChunkScripts.map((script) =>
-        searchScript(script),
-      );
-
-      // Wait for first valid result from parallel search
-      const results = await Promise.allSettled(searchPromises);
-      for (const result of results) {
-        if (result.status === "fulfilled" && result.value) {
-          turnstileSiteKeyPromiseRef.current.resolve(result.value);
-          return;
-        }
-      }
-    })();
-  });
 
   const component = useCallback(() => <div id={widgetId} />, [widgetId]);
 
@@ -197,6 +296,11 @@ interface RenderOptions {
    * Callback invoked when a challenge expires and does not reset the widget.
    */
   "expired-callback"?: () => void;
+
+  /**
+   * Callback invoked when the challenge presents an interactive challenge but was not solved within a given time.
+   */
+  "timeout-callback"?: () => void;
 
   /**
    * Callback invoked before the challenge enters interactive mode.
