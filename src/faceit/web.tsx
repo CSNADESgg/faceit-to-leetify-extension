@@ -21,6 +21,7 @@ document.addEventListener("faceitToLeetify__load", (event) => {
   const payload = event.detail as FaceitToLeetifyLoadEventPayload;
 
   global.autoUpload = payload.autoUpload;
+  global.settingsLoaded = true;
 });
 
 function onDomChange() {
